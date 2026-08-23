@@ -1,0 +1,267 @@
+@page
+@model SampleAI.Pages.ChatModel
+@{
+    ViewData["Title"] = "Chat";
+}
+
+<style>
+  .chat-shell { display:flex; gap:16px; max-width:1100px; }
+  .sidebar { width:280px; border-right:1px solid #e5e5e5; padding-right:12px; }
+  .sidebar .convo { padding:8px; cursor:pointer; border-radius:6px; }
+  .sidebar .convo.active { background:#f1f5f9; }
+  .main { flex:1; display:flex; flex-direction:column; }
+  .messages { flex:1; overflow:auto; border:1px solid #e5e5e5; padding:12px; border-radius:6px; background:#fff; }
+  .message.user { text-align:right; }
+  .message.assistant { text-align:left; }
+  .composer { margin-top:12px; display:flex; gap:8px; }
+  .convo-header { display:flex; justify-content:space-between; align-items:center; }
+</style>
+
+<h1 class="display-4">My Test AI — Chat</h1>
+
+<div class="chat-shell">
+  <div class="sidebar">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <strong>Conversations</strong>
+      <button id="btnNew" class="btn btn-sm btn-primary">+ New</button>
+    </div>
+    <div id="convoList">
+      <div class="text-muted">No conversations</div>
+    </div>
+    <div class="mt-3">
+      <h6>Create Conversation</h6>
+      <div class="mb-2">
+        <label class="form-label">TenantId</label>
+        <input id="inputTenant" class="form-control" value="@Model.ApiTenantId" />
+      </div>
+      <div class="mb-2">
+        <label class="form-label">UserId</label>
+        <input id="inputUserId" class="form-control" value="@Model.ApiUserId" />
+      </div>
+      <div class="mb-2">
+        <label class="form-label">Title</label>
+        <input id="inputTitle" class="form-control" value="Web Chat" />
+      </div>
+      <div class="mb-2">
+        <label class="form-label">Max Turns</label>
+        <input id="inputMaxTurns" class="form-control" value="50" />
+      </div>
+      <div class="d-flex gap-2">
+        <button id="btnCreateConv" class="btn btn-sm btn-success">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="convo-header mb-2">
+      <div>
+        <strong id="convoTitle">New Chat</strong>
+        <div class="text-muted" id="convoId"></div>
+      </div>
+      <div>
+        <button id="btnRefresh" class="btn btn-sm btn-outline-secondary">Refresh</button>
+      </div>
+    </div>
+
+    <div id="messages" class="messages mb-2"></div>
+
+    <div class="composer">
+      <textarea id="inputText" class="form-control" rows="3" placeholder="Ask CaseEngine AI..."></textarea>
+      <div style="width:120px; display:flex; flex-direction:column; gap:8px;">
+        <button id="btnSend" class="btn btn-primary">Send</button>
+        <button id="btnClear" class="btn btn-outline-secondary">Clear</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<input type="hidden" id="apiBase" value="@Model.ApiBaseUrl" />
+<input type="hidden" id="tenantId" value="@Model.ApiTenantId" />
+<input type="hidden" id="userId" value="@Model.ApiUserId" />
+
+<script>
+  (function(){
+    // Use local proxy to avoid CORS issues. Proxy routes are under /ai/proxy
+    const apiBase = '/ai/proxy';
+    const convoListEl = document.getElementById('convoList');
+    const messagesEl = document.getElementById('messages');
+    const inputEl = document.getElementById('inputText');
+    const convoTitle = document.getElementById('convoTitle');
+    const convoIdEl = document.getElementById('convoId');
+
+    let conversations = []; // { id, title, messages: [{role, text}] }
+    let activeId = null;
+
+    function renderConversations(){
+      convoListEl.innerHTML = '';
+      if(conversations.length===0){
+        convoListEl.innerHTML = '<div class="text-muted">No conversations</div>';
+        return;
+      }
+      conversations.forEach(c=>{
+        const d = document.createElement('div');
+        d.className = 'convo' + (c.id===activeId ? ' active' : '');
+        d.textContent = c.title || (c.id || 'Conversation');
+        d.onclick = ()=>{ selectConversation(c.id); };
+        convoListEl.appendChild(d);
+      });
+    }
+
+    function renderMessages(){
+      messagesEl.innerHTML = '';
+      const convo = conversations.find(x=>x.id===activeId);
+      if(!convo) return;
+      convo.messages.forEach(m=>{
+        const div = document.createElement('div');
+        div.className = 'message ' + (m.role==='user' ? 'user' : 'assistant');
+        div.style.margin = '8px 0';
+        div.innerHTML = `<div style="display:inline-block; max-width:80%; padding:8px; border-radius:8px; background:${m.role==='user'? '#e6f4ff':'#f1f5f9'}">${escapeHtml(m.text)}</div>`;
+        messagesEl.appendChild(div);
+      });
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function escapeHtml(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    async function createConversation(){
+      try{
+        // Prefer values from the visible create form; fall back to hidden config
+        const tenantInput = document.getElementById('inputTenant');
+        const userInput = document.getElementById('inputUserId');
+        const titleInput = document.getElementById('inputTitle');
+        const maxTurnsInput = document.getElementById('inputMaxTurns');
+
+        const tenantId = (tenantInput && tenantInput.value) ? tenantInput.value : document.getElementById('tenantId').value || null;
+        const userIdRaw = (userInput && userInput.value) ? userInput.value : document.getElementById('userId').value || null;
+        const userId = userIdRaw ? parseInt(userIdRaw, 10) : 0;
+        const titleVal = (titleInput && titleInput.value) ? titleInput.value : 'Web Chat';
+        const maxTurnsVal = (maxTurnsInput && maxTurnsInput.value) ? parseInt(maxTurnsInput.value, 10) : 50;
+
+        const payload = {
+          tenantId: tenantId && tenantId.length>0 ? tenantId : undefined,
+          userId: userId || undefined,
+          title: titleVal,
+          maxTurns: maxTurnsVal
+        };
+
+        const resp = await fetch(apiBase + '/conversations', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(payload) });
+        const text = await resp.text();
+
+        if (!resp.ok) {
+          // Show upstream error details to the user for debugging
+          alert('Create failed: ' + (text || resp.status + ' ' + resp.statusText));
+          console.error('Upstream create failed', resp.status, text);
+          return null;
+        }
+
+        let j = null;
+        if(text && text.trim().length>0){
+          try{ j = JSON.parse(text); } catch(e){ j = text; }
+        }
+
+        // extract id safely
+        let id = null;
+        if(j){
+          if(typeof j === 'string') id = j;
+          else id = j.id || j.conversationId || j.conversation_id || (j.conversationIdString && j.conversationIdString);
+        }
+
+        if(!id){
+          alert('Create failed: upstream did not return a conversation id. Response: ' + (text || '<empty>'));
+          console.error('Upstream create returned no id', text);
+          return null;
+        }
+
+        const title = 'Conversation ' + (conversations.length+1);
+        const convo = { id: String(id), title, messages: [] };
+        conversations.unshift(convo);
+        activeId = convo.id;
+        renderConversations(); renderActive();
+        return convo.id;
+      }catch(e){ alert('Create failed: ' + e.message); console.error(e); return null; }
+    }
+
+    async function selectConversation(id){
+      activeId = id;
+      renderConversations();
+      // load conversation messages from API
+      try{
+        const resp = await fetch(apiBase + '/conversations/' + encodeURIComponent(id));
+        const text = await resp.text();
+
+        if (!resp.ok) {
+          alert('Load failed: ' + (text || resp.status + ' ' + resp.statusText));
+          console.error('Upstream load failed', resp.status, text);
+          return;
+        }
+
+        let j = null;
+        if(text && text.trim().length>0){
+          try{ j = JSON.parse(text); } catch(e){ j = text; }
+        }
+        // Try to normalize messages array
+        const msgs = [];
+        if(j && Array.isArray(j.messages)){
+          j.messages.forEach(m => msgs.push({ role: m.role || 'assistant', text: m.text || m.content || JSON.stringify(m) }));
+        } else if (j && j.conversation && Array.isArray(j.conversation.messages)){
+          j.conversation.messages.forEach(m => msgs.push({ role: m.role || 'assistant', text: m.text || m.content || JSON.stringify(m) }));
+        } else if (j && typeof j === 'object'){
+          // fallback: store whole object
+          msgs.push({ role:'assistant', text: JSON.stringify(j) });
+        } else if (typeof j === 'string' && j.length>0){
+          msgs.push({ role:'assistant', text: j });
+        }
+        const convo = conversations.find(x=>x.id===id);
+        if(convo){ convo.messages = msgs; }
+        renderActive();
+      }catch(e){ alert('Load failed: ' + e.message); }
+    }
+
+    async function sendMessage(){
+        alert("hi")
+      const text = inputEl.value.trim();
+      if(!text) return;
+      if(!activeId){ await createConversation(); }
+      // append user message immediately
+      const convo = conversations.find(x=>x.id===activeId);
+      convo.messages.push({ role:'user', text });
+      renderMessages(); inputEl.value='';
+
+      try{
+        const resp = await fetch(apiBase + '/api/AIChat/conversations/' + encodeURIComponent(activeId) + '/messages', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text }) });
+        const j = await resp.json();
+        // extract assistant reply
+        let reply = '';
+        if(j.message) reply = j.message;
+        else if (j.response) reply = j.response;
+        else if (j.choices && j.choices.length) reply = j.choices[0].text || j.choices[0].content || JSON.stringify(j.choices[0]);
+        else reply = JSON.stringify(j);
+
+        convo.messages.push({ role:'assistant', text: reply });
+        renderMessages();
+      }catch(e){
+        convo.messages.push({ role:'assistant', text: 'Error: ' + e.message });
+        renderMessages();
+      }
+    }
+
+    function renderActive(){
+      const convo = conversations.find(x=>x.id===activeId);
+      convoTitle.textContent = convo?.title || 'New Chat';
+      convoIdEl.textContent = convo?.id || '';
+      renderMessages();
+    }
+
+    document.getElementById('btnNew').addEventListener('click', async ()=>{ await createConversation(); });
+    document.getElementById('btnCreateConv').addEventListener('click', async (e)=>{ e.preventDefault(); await createConversation(); });
+    document.getElementById('btnSend').addEventListener('click', ()=>sendMessage());
+    document.getElementById('btnClear').addEventListener('click', ()=>{ inputEl.value=''; inputEl.focus(); });
+    document.getElementById('btnRefresh').addEventListener('click', ()=>{ if(activeId) selectConversation(activeId); });
+
+    // keyboard: Ctrl+Enter sends
+    inputEl.addEventListener('keydown', (e)=>{ if(e.ctrlKey && e.key==='Enter'){ e.preventDefault(); sendMessage(); } });
+
+    // initial render
+    renderConversations();
+  })();
+</script>
