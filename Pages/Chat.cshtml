@@ -147,6 +147,7 @@
         const resp = await fetch(apiBase + '/conversations', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(payload) });
         const text = await resp.text();
 
+
         if (!resp.ok) {
           // Show upstream error details to the user for debugging
           alert('Create failed: ' + (text || resp.status + ' ' + resp.statusText));
