@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("SampleAI")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+26568555dd15269dba9b610e103e2296f9d616d3")]
 [assembly: System.Reflection.AssemblyProductAttribute("SampleAI")]
 [assembly: System.Reflection.AssemblyTitleAttribute("SampleAI")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

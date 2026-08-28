@@ -1,18 +1,22 @@
 [
   {
     "ContainingType": "SampleAI.Controllers.AIChatProxyController",
+    "Method": "Ping",
+    "RelativePath": "ai/proxy/_ping",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "SampleAI.Controllers.AIChatProxyController",
     "Method": "CreateConversation",
     "RelativePath": "ai/proxy/conversations",
     "HttpMethod": "POST",
     "IsController": true,
     "Order": 0,
-    "Parameters": [
-      {
-        "Name": "body",
-        "Type": "System.Text.Json.JsonElement",
-        "IsRequired": true
-      }
-    ],
+    "Parameters": [],
     "ReturnTypes": []
   },
   {
@@ -42,11 +46,6 @@
       {
         "Name": "id",
         "Type": "System.String",
-        "IsRequired": true
-      },
-      {
-        "Name": "body",
-        "Type": "System.Text.Json.JsonElement",
         "IsRequired": true
       }
     ],

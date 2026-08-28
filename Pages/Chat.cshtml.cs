@@ -15,7 +15,7 @@ namespace SampleAI.Pages
         }
 
         // Expose API base url to the page so client-side JS can call it directly
-        public string ApiBaseUrl => _config["AIChat:BaseUrl"] ?? "https://localhost:7130/";
+        public string ApiBaseUrl => _config["AIChat:BaseUrl"] ?? "http://localhost:5227/";
         // Expose optional tenant/user config to help the UI create valid requests
         public string ApiTenantId => _config["AIChat:TenantId"] ?? string.Empty;
         public int ApiUserId => int.Parse(_config["AIChat:UserId"] ?? "0");
