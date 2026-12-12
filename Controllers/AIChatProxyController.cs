@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using SampleAI.Services;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Net.Http.Headers;
 
 namespace SampleAI.Controllers;
 
@@ -13,12 +15,109 @@ public class AIChatProxyController : ControllerBase
     private readonly IHttpClientFactory _httpFactory;
     private readonly IConfiguration _config;
     private readonly ILogger<AIChatProxyController> _logger;
+    private readonly LlamaClient _llama;
 
-    public AIChatProxyController(IHttpClientFactory httpFactory, IConfiguration config, ILogger<AIChatProxyController> logger)
+    public AIChatProxyController(IHttpClientFactory httpFactory, IConfiguration config, ILogger<AIChatProxyController> logger, LlamaClient llama)
     {
         _httpFactory = httpFactory;
         _config = config;
         _logger = logger;
+         _llama = llama;
+    }
+
+    // Create conversation then immediately send the provided message (development flow)
+    [HttpPost("conversations/create-and-send")]
+    public async Task<IActionResult> CreateAndSend([FromBody] JsonElement body)
+    {
+        try
+        {
+            using var client = CreateClient();
+
+            // Create conversation using same hard-coded payload used by CreateConversation
+            var payload = new
+            {
+                tenantId = "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                userId = 6,
+                title = "Chat",
+                maxTurns = 7,
+                contextType = "Chat",
+                contextEntityType = "Chat",
+                contextId = 6
+            };
+
+            var payloadJson = JsonSerializer.Serialize(payload);
+            using var content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+
+            var createUrl = "api/AIChat/conversations";
+            var createResp = await client.PostAsync(createUrl, content);
+            var createText = await createResp.Content.ReadAsStringAsync();
+
+            if (!createResp.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("CreateAndSend: upstream create failed {Status} {Body}", createResp.StatusCode, createText);
+                return StatusCode((int)createResp.StatusCode, createText);
+            }
+
+            // parse conversation id from create response
+            string convId = null;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(createText))
+                {
+                    using var doc = JsonDocument.Parse(createText);
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("conversationId", out var cid)) convId = cid.GetString();
+                    else if (root.TryGetProperty("conversation_id", out var cid2)) convId = cid2.GetString();
+                    else if (root.TryGetProperty("id", out var idp)) convId = idp.GetString();
+                    else if (root.TryGetProperty("ConversationId", out var cid3)) convId = cid3.GetString();
+                }
+            }
+            catch (JsonException) { /* ignore */ }
+
+            if (string.IsNullOrWhiteSpace(convId))
+            {
+                _logger.LogWarning("CreateAndSend: could not extract conversation id from create response: {Resp}", createText);
+                return StatusCode(500, new { error = "Could not determine conversation id", upstream = createText });
+            }
+
+            // Get message from request body. Accept { content: "..." } or plain string
+            string messageContent = null;
+            try
+            {
+                if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String)
+                    messageContent = c.GetString();
+                else if (body.ValueKind == JsonValueKind.String)
+                    messageContent = body.GetString();
+            }
+            catch { }
+
+            if (string.IsNullOrEmpty(messageContent)) messageContent = "Hello";
+
+            var msgPayload = new
+            {
+                role = "User",
+                content = messageContent
+            };
+
+            var msgJson = JsonSerializer.Serialize(msgPayload);
+            using var msgContent = new StringContent(msgJson, Encoding.UTF8, "application/json");
+
+            var msgUrl = $"api/AIChat/conversations/{Uri.EscapeDataString(convId)}/messages";
+            var msgResp = await client.PostAsync(msgUrl, msgContent);
+            var msgText = await msgResp.Content.ReadAsStringAsync();
+
+            // Return combined result
+            return Ok(new
+            {
+                conversation = JsonSerializer.Deserialize<object>(createText),
+                messageResponse = msgResp.IsSuccessStatusCode ? JsonSerializer.Deserialize<object>(msgText) : new { status = (int)msgResp.StatusCode, body = msgText }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "CreateAndSend failed");
+            return Problem(detail: ex.Message, statusCode: 502);
+        }
     }
 
     private HttpClient CreateClient()
@@ -44,100 +143,23 @@ public class AIChatProxyController : ControllerBase
             var handler = new HttpClientHandler();
             // Accept any server certificate for local development only
             handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
-            var client = new HttpClient(handler) { BaseAddress = new Uri(baseUrl) };
+            var client = new HttpClient(handler)
+            {
+                BaseAddress = new Uri(baseUrl),
+                Timeout = TimeSpan.FromMinutes(5)
+            };
             return client;
         }
 
         var clientDefault = _httpFactory.CreateClient();
+
         clientDefault.BaseAddress = new Uri(baseUrl);
+        clientDefault.Timeout = TimeSpan.FromMinutes(5);
+
         return clientDefault;
     }
 
-    //[HttpPost("conversations")]
-    //public async Task<IActionResult> CreateConversation([FromBody] JsonElement body)
-    //{
-    //    try
-    //    {
-    //        using var client = CreateClient();
-
-    //        // Build merged payload ensuring TenantId and UserId are valid.
-    //        var raw = body.GetRawText();
-    //        string payloadJson;
-    //        try
-    //        {
-    //            string defaultTenant = "00000000-0000-0000-0000-000000000000";
-    //            int defaultUser = 1;
-
-    //            string title = "Web Chat";
-    //            int maxTurns = 50;
-
-    //            if (!string.IsNullOrWhiteSpace(raw) && raw.Trim() != "{}")
-    //            {
-    //                try
-    //                {
-    //                    using var doc = JsonDocument.Parse(raw);
-    //                    var root = doc.RootElement;
-    //                    if (root.TryGetProperty("Title", out var t) && t.ValueKind == JsonValueKind.String)
-    //                        title = t.GetString() ?? title;
-    //                    if (root.TryGetProperty("MaxTurns", out var mt) && mt.ValueKind == JsonValueKind.Number && mt.TryGetInt32(out var v))
-    //                        maxTurns = v;
-    //                    if (root.TryGetProperty("TenantId", out var ten) && ten.ValueKind == JsonValueKind.String)
-    //                    {
-    //                        var tenStr = ten.GetString();
-    //                        if (!string.IsNullOrWhiteSpace(tenStr) && Guid.TryParse(tenStr, out _))
-    //                        {
-    //                            defaultTenant = tenStr!; // use provided
-    //                        }
-    //                    }
-    //                    if (root.TryGetProperty("UserId", out var uid) && uid.ValueKind == JsonValueKind.Number && uid.TryGetInt32(out var ui))
-    //                    {
-    //                        defaultUser = ui; // use provided
-    //                    }
-    //                }
-    //                catch (JsonException) { /* ignore parse errors and fall back to defaults */ }
-    //            }
-
-                //            // Use the requested test payload by default for development so upstream receives valid data
-                //            var merged = new
-                //            {
-                //                tenantId = string.IsNullOrWhiteSpace(defaultTenant) ? "3fa85f64-5717-4562-b3fc-2c963f66afa6" : defaultTenant,
-                //                userId = defaultUser == 0 ? 6 : defaultUser,
-                //                title = title,
-                //                maxTurns = maxTurns,
-                //                contextType = "dsdsdsd",
-                //                contextEntityType = "dsdsdsd",
-                //                contextId = 6
-                //            };
-
-                //            payloadJson = JsonSerializer.Serialize(merged);
-                //            _logger.LogInformation("CreateConversation: sending merged payload for upstream: {Payload}", payloadJson);
-    //        }
-    //        catch (Exception ex)
-    //        {
-    //            _logger.LogError(ex, "Failed to build merged payload");
-    //            payloadJson = "{\"TenantId\":\"00000000-0000-0000-0000-000000000000\",\"UserId\":1}";
-    //        }
-
-    //        var content = new StringContent(payloadJson, System.Text.Encoding.UTF8);
-    //        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-    //        var resp = await client.PostAsync("api/AIChat/conversations", content);
-    //        var respText = await resp.Content.ReadAsStringAsync();
-
-    //        _logger.LogInformation("CreateConversation -> upstream {Url} returned {Status}", client.BaseAddress + "api/AIChat/conversations", resp.StatusCode);
-
-    //        if (string.IsNullOrWhiteSpace(respText))
-    //        {
-    //            return StatusCode((int)resp.StatusCode, new { error = "Upstream API returned empty body", status = (int)resp.StatusCode });
-    //        }
-
-    //        return new ContentResult { Content = respText, ContentType = resp.Content.Headers.ContentType?.ToString() ?? "application/json", StatusCode = (int)resp.StatusCode };
-    //    }
-    //    catch (Exception ex)
-    //    {
-    //        _logger.LogError(ex, "CreateConversation proxy failed");
-    //        return Problem(detail: ex.Message, statusCode: 502);
-    //    }
-    //}
+    
 
     [HttpPost("conversations")]
     public async Task<IActionResult> CreateConversation()
@@ -151,10 +173,10 @@ public class AIChatProxyController : ControllerBase
             {
                 tenantId = "3fa85f64-5717-4562-b3fc-2c963f66afa6",
                 userId = 6,
-                title = "dsdsdsdsds",
+                title = "Conversation",
                 maxTurns = 7,
-                contextType = "dsdsdsd",
-                contextEntityType = "dsdsdsd",
+                contextType = "Conversation",
+                contextEntityType = "Conversation",
                 contextId = 6
             };
 
@@ -205,48 +227,7 @@ public class AIChatProxyController : ControllerBase
     }
 
 
-    //[HttpPost("conversations")]
-    //public async Task<IActionResult> CreateConversation(
-    //[FromBody] CreateConversationRequest request)
-    //{
-    //    try
-    //    {
-    //        using var client = CreateClient();
-
-    //        var payloadJson = JsonSerializer.Serialize(request);
-
-    //        using var content = new StringContent(
-    //            payloadJson,
-    //            Encoding.UTF8,
-    //            "application/json");
-
-    //        var response = await client.PostAsync(
-    //            "api/AIChat/conversations",
-    //            content);
-
-    //        var responseBody =
-    //            await response.Content.ReadAsStringAsync();
-
-    //        return new ContentResult
-    //        {
-    //            StatusCode = (int)response.StatusCode,
-    //            Content = responseBody,
-    //            ContentType = "application/json"
-    //        };
-    //    }
-    //    catch (Exception ex)
-    //    {
-    //        _logger.LogError(ex,
-    //            "CreateConversation proxy failed");
-
-    //        return StatusCode(502, new
-    //        {
-    //            error = ex.Message,
-    //            innerError = ex.InnerException?.Message
-    //        });
-    //    }
-    //}
-
+    
 
     // Debugging endpoint to verify upstream connectivity from the proxy server.
     [HttpGet("_ping")]
@@ -334,70 +315,281 @@ public class AIChatProxyController : ControllerBase
         }
     }
 
-    [HttpPost("conversations/{id}/messages")]
-    public async Task<IActionResult> SendMessage(string id)
+    [HttpGet("conversations")]
+    public async Task<IActionResult> GetConversations()
     {
         try
         {
             using var client = CreateClient();
+            var url = "api/AIChat/conversations";
+            var response = await client.GetAsync(url);
+            var responseText = await response.Content.ReadAsStringAsync();
 
-            // Hard-coded payload matching SendMessageRequest
-            var payload = new
+            return new ContentResult
             {
-                conversationId = Guid.Parse(id),
+                StatusCode = (int)response.StatusCode,
+                Content = responseText,
+                ContentType = response.Content.Headers.ContentType?.ToString() ?? "application/json"
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "GetConversations proxy failed");
+            return Problem(detail: ex.Message, statusCode: 502);
+        }
+    }
+
+    [HttpGet("conversations/{id}/messages/all")]
+    public async Task<IActionResult> GetAllMessages(string id)
+    {
+        try
+        {
+            if (!Guid.TryParse(id, out _))
+                return BadRequest(new { error = "Invalid conversation ID." });
+
+            using var client = CreateClient();
+            var url = $"api/AIChat/conversations/{Uri.EscapeDataString(id)}/messages/all";
+            var response = await client.GetAsync(url);
+            var responseText = await response.Content.ReadAsStringAsync();
+
+            return new ContentResult
+            {
+                StatusCode = (int)response.StatusCode,
+                Content = responseText,
+                ContentType = response.Content.Headers.ContentType?.ToString() ?? "application/json"
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "GetAllMessages proxy failed");
+            return Problem(detail: ex.Message, statusCode: 502);
+        }
+    }
+
+    //[HttpPost("conversations/{id}/messages")]
+    //public async Task<IActionResult> SendMessage(
+    //string id,
+    //[FromBody] SendMessageRequest request)
+    //{
+    //    try
+    //    {
+    //        using var client = CreateClient();
+
+    //        // Validate conversation ID
+    //        if (!Guid.TryParse(id, out var conversationId))
+    //        {
+    //            return BadRequest(new
+    //            {
+    //                error = "Invalid conversation ID."
+    //            });
+    //        }
+
+    //        // Make sure body ConversationId matches URL
+    //        request.ConversationId = conversationId;
+
+    //        // Serialize request
+    //        var payloadJson = JsonSerializer.Serialize(request);
+
+    //        _logger.LogInformation(
+    //            "SendMessage payload: {Payload}",
+    //            payloadJson);
+
+    //        using var content = new StringContent(
+    //            payloadJson,
+    //            Encoding.UTF8,
+    //            "application/json");
+
+    //        var url =
+    //            $"api/AIChat/conversations/{Uri.EscapeDataString(id)}/messages";
+
+    //        _logger.LogInformation(
+    //            "Calling upstream API: {Url}",
+    //            client.BaseAddress + url);
+
+    //        var resp = await client.PostAsync(url, content);
+
+    //        var respText =
+    //            await resp.Content.ReadAsStringAsync();
+
+    //        _logger.LogInformation(
+    //            "Upstream response: {StatusCode} - {Response}",
+    //            resp.StatusCode,
+    //            respText);
+
+    //        if (string.IsNullOrWhiteSpace(respText))
+    //        {
+    //            return StatusCode(
+    //                (int)resp.StatusCode,
+    //                new
+    //                {
+    //                    error = "Upstream API returned empty body",
+    //                    status = (int)resp.StatusCode
+    //                });
+    //        }
+
+    //        return new ContentResult
+    //        {
+    //            Content = respText,
+
+    //            ContentType =
+    //                resp.Content.Headers.ContentType?.ToString()
+    //                ?? "application/json",
+
+    //            StatusCode = (int)resp.StatusCode
+    //        };
+    //    }
+    //    catch (Exception ex)
+    //    {
+    //        _logger.LogError(
+    //            ex,
+    //            "SendMessage proxy failed");
+
+    //        return StatusCode(502, new
+    //        {
+    //            error = ex.Message,
+    //            innerError = ex.InnerException?.Message
+    //        });
+    //    }
+    //}
+    [HttpPost("conversations/{id}/messages")]
+    public async Task<IActionResult> SendMessage(
+    string id,
+    [FromBody] SendMessageRequest request)
+    {
+        try
+        {
+            // Validate conversation ID
+            if (!Guid.TryParse(id, out var conversationId))
+            {
+                return BadRequest(new
+                {
+                    error = "Invalid conversation ID."
+                });
+            }
+
+            // Validate message
+            if (string.IsNullOrWhiteSpace(request.Content))
+            {
+                return BadRequest(new
+                {
+                    error = "Message content is required."
+                });
+            }
+
+            request.ConversationId = conversationId;
+
+            using var client = CreateClient();
+
+            // Load the latest messages so Ollama can answer with conversation context.
+            var historyUrl =
+                $"api/AIChat/conversations/{Uri.EscapeDataString(id)}/messages?limit=3";
+
+            using var historyResponse = await client.GetAsync(historyUrl);
+            var historyText = await historyResponse.Content.ReadAsStringAsync();
+
+            if (!historyResponse.IsSuccessStatusCode)
+            {
+                return StatusCode((int)historyResponse.StatusCode, new
+                {
+                    error = "Failed to load conversation history.",
+                    response = historyText
+                });
+            }
+
+            var recentMessages = JsonSerializer.Deserialize<List<MessageResponse>>(
+                historyText,
+                new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                }) ?? new List<MessageResponse>();
+
+            // -----------------------------------------
+            // Call Ollama
+            // -----------------------------------------
+
+            var promptBuilder = new StringBuilder();
+            promptBuilder.AppendLine("You are a helpful chatbot. Use the recent conversation when answering.");
+            promptBuilder.AppendLine();
+
+            foreach (var message in recentMessages)
+            {
+                if (string.IsNullOrWhiteSpace(message.Content))
+                    continue;
+
+                var role = string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase)
+                    ? "Assistant"
+                    : "User";
+
+                promptBuilder.AppendLine($"{role}: {message.Content}");
+            }
+
+            promptBuilder.AppendLine($"User: {request.Content}");
+            promptBuilder.Append("Assistant:");
+
+            var aiResponse = await _llama.ChatAsync(
+                promptBuilder.ToString(),
+                "llama3.2:3b",
+                maxNewTokens: 500);
+
+            if (string.IsNullOrWhiteSpace(aiResponse))
+            {
+                return StatusCode(502, new
+                {
+                    error = "Ollama returned an empty response."
+                });
+            }
+
+            // -----------------------------------------
+            // Send USER message to AIChat API
+            // -----------------------------------------
+
+            var userPayload = new
+            {
+                conversationId = conversationId,
                 role = "User",
-                content = "What is a case?",
-                functionName = (string?)null,
-                functionArgs = (string?)null
+                content = request.Content,
+                functionName = request.FunctionName,
+                functionArgs = request.FunctionArgs
             };
 
-            var payloadJson = JsonSerializer.Serialize(payload);
+            var userJson = JsonSerializer.Serialize(userPayload);
 
-            _logger.LogInformation(
-                "SendMessage payload: {Payload}",
-                payloadJson);
-
-            using var content = new StringContent(
-                payloadJson,
+            using var userContent = new StringContent(
+                userJson,
                 Encoding.UTF8,
                 "application/json");
 
             var url =
-                $"api/AIChat/conversations/{Uri.EscapeDataString(id)}/messages";
+                $"api/AIChat/conversations/{Uri.EscapeDataString(id)}/messages/save";
 
-            _logger.LogInformation(
-                "Calling upstream API: {Url}",
-                client.BaseAddress + url);
+            var userResp = await client.PostAsync(
+                url,
+                userContent);
 
-            var resp = await client.PostAsync(url, content);
+            var userRespText =
+                await userResp.Content.ReadAsStringAsync();
 
-            var respText =
-                await resp.Content.ReadAsStringAsync();
-
-            _logger.LogInformation(
-                "Upstream response: {StatusCode} - {Response}",
-                resp.StatusCode,
-                respText);
-
-            if (string.IsNullOrWhiteSpace(respText))
+            if (!userResp.IsSuccessStatusCode)
             {
                 return StatusCode(
-                    (int)resp.StatusCode,
+                    (int)userResp.StatusCode,
                     new
                     {
-                        error = "Upstream API returned empty body",
-                        status = (int)resp.StatusCode
+                        error = "Failed to save user message.",
+                        response = userRespText
                     });
             }
 
-            return new ContentResult
+            // -----------------------------------------
+            // Return to UI
+            // -----------------------------------------
+
+            return Ok(new
             {
-                Content = respText,
-                ContentType =
-                    resp.Content.Headers.ContentType?.ToString()
-                    ?? "application/json",
-                StatusCode = (int)resp.StatusCode
-            };
+                conversationId = conversationId,
+                userMessage = request.Content,
+                assistantMessage = aiResponse
+            });
         }
         catch (Exception ex)
         {
@@ -413,6 +605,7 @@ public class AIChatProxyController : ControllerBase
         }
     }
 
+
     public class SendMessageRequest
     {
         public Guid ConversationId { get; set; }
@@ -421,6 +614,16 @@ public class AIChatProxyController : ControllerBase
         public string? FunctionName { get; set; }
         public string? FunctionArgs { get; set; }
     }
+
+    private sealed class MessageResponse
+    {
+        public long MessageId { get; set; }
+        public Guid ConversationId { get; set; }
+        public string? Role { get; set; }
+        public string? Content { get; set; }
+        public DateTime CreatedDate { get; set; }
+    }
+
     public class CreateConversationRequest
     {
         public Guid TenantId { get; set; }

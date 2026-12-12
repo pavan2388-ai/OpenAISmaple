@@ -90,10 +90,11 @@ C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\staticwebasset
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\staticwebassets.development.json
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\staticwebassets.build.endpoints.json
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\swae.build.ex.cache
-C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\staticwebassets.upToDateCheck.txt
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\SampleAI.dll
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\refint\SampleAI.dll
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\SampleAI.pdb
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\SampleAI.genruntimeconfig.cache
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\ref\SampleAI.dll
 C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\SampleAI.sourcelink.json
+C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\staticwebassets.upToDateCheck.txt
+C:\Users\Pranjal\source\repos\SampleAI\SampleAI\obj\Debug\net10.0\SampleAI.csproj.Up2Date

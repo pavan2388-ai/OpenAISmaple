@@ -39,21 +39,6 @@ namespace SampleAI.Pages
         {
             if (string.IsNullOrWhiteSpace(InputText)) return Page();
 
-            // Build a structured prompt for the model
-            //var sb = new System.Text.StringBuilder();
-            //sb.AppendLine($"You are an assistant. Produce a {Tone.ToLower()} short message in {Language}.");
-            //sb.AppendLine($"Target length: approx {Length} characters.");
-            //sb.AppendLine($"Output type: {OutputType}.");
-            //sb.AppendLine();
-            //sb.AppendLine("Context:");
-            //sb.AppendLine($"- Request: {InputText.Trim()}");
-            //sb.AppendLine($"- Sender name: {UserName.Trim()}");
-            //sb.AppendLine();
-            //sb.AppendLine("Respond only with the message (no extra commentary).");
-
-            //var prompt = sb.ToString();
-
-
             var finalPrompt = $"""
         You are a professional writing assistant.
 

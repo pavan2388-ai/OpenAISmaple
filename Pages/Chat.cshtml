@@ -101,7 +101,7 @@
             New Chat
         </strong>
 
-        <div class="text-muted"
+        <div class="text-muted d-none"
              id="convoId">
         </div>
 
@@ -129,7 +129,7 @@
       <textarea id="inputText"
                 class="form-control"
                 rows="3"
-                placeholder="Ask CaseEngine AI..."></textarea>
+                placeholder="Ask My AI..."></textarea>
 
       <div style="width:120px;
                   display:flex;
@@ -221,7 +221,7 @@
 
             d.textContent =
                 c.title ||
-                (c.id || 'Conversation');
+                'Conversation';
 
             d.onclick =
                 () => {
@@ -299,6 +299,70 @@
             .replace(/&/g,'&amp;')
             .replace(/</g,'&lt;')
             .replace(/>/g,'&gt;');
+
+    }
+
+
+    function getMessageText(message){
+
+        if(message === null || message === undefined)
+            return '';
+
+        if(typeof message === 'string')
+            return message;
+
+        if(typeof message !== 'object')
+            return String(message);
+
+        return message.text ||
+            message.content ||
+            message.message ||
+            message.response ||
+            message.assistantMessage ||
+            '';
+
+    }
+
+
+    function addConversationMessages(target, value){
+
+        if(!value)
+            return;
+
+        if(Array.isArray(value)){
+
+            value.forEach(message => {
+
+                const text = getMessageText(message);
+
+                if(text)
+                    target.push({
+                        role: message.role || 'assistant',
+                        text: text
+                    });
+
+            });
+
+            return;
+        }
+
+        if(typeof value === 'object'){
+
+            const userMessage = getMessageText({
+                content: value.userMessage
+            });
+
+            const assistantMessage = getMessageText({
+                content: value.assistantMessage
+            });
+
+            if(userMessage)
+                target.push({ role: 'user', text: userMessage });
+
+            if(assistantMessage)
+                target.push({ role: 'assistant', text: assistantMessage });
+
+        }
 
     }
 
@@ -563,8 +627,10 @@
                 await fetch(
                     apiBase +
                     '/conversations/' +
-                    encodeURIComponent(id)
+                    encodeURIComponent(id) +
+                    '/messages/all'
                 );
+
 
 
             const text =
@@ -619,73 +685,43 @@
             const msgs = [];
 
 
-            if(
-                j &&
-                Array.isArray(j.messages)
-            ){
+            if(Array.isArray(j)){
+
+                j.forEach(m => {
+
+                    const text = getMessageText(m);
+
+                    if(text)
+                        msgs.push({
+                            role: m.role || 'assistant',
+                            text: text
+                        });
+
+                });
+
+            }
+            else if(j && Array.isArray(j.messages)){
 
                 j.messages.forEach(m => {
 
-                    msgs.push({
+                    const text = getMessageText(m);
 
-                        role:
-                            m.role ||
-                            'assistant',
-
-                        text:
-                            m.text ||
-                            m.content ||
-                            JSON.stringify(m)
-
-                    });
-
-                });
-
-            }
-            else if(
-                j &&
-                j.conversation &&
-                Array.isArray(
-                    j.conversation.messages
-                )
-            ){
-
-                j.conversation.messages.forEach(
-                    m => {
-
+                    if(text)
                         msgs.push({
-
-                            role:
-                                m.role ||
-                                'assistant',
-
-                            text:
-                                m.text ||
-                                m.content ||
-                                JSON.stringify(m)
-
+                            role: m.role || 'assistant',
+                            text: text
                         });
 
-                    }
-                );
-
-            }
-            else if(
-                j &&
-                typeof j === 'object'
-            ){
-
-                msgs.push({
-
-                    role:
-                        'assistant',
-
-                    text:
-                        JSON.stringify(j)
-
                 });
 
             }
+            else if(j && typeof j === 'object'){
+
+                addConversationMessages(msgs, j);
+
+            }
+
+
             else if(
                 typeof j === 'string' &&
                 j.length > 0
@@ -733,6 +769,44 @@
     }
 
 
+    async function loadConversations(){
+
+        try{
+
+            const resp = await fetch(apiBase + '/conversations');
+            const text = await resp.text();
+
+            if(!resp.ok){
+                console.error('Conversation list failed', resp.status, text);
+                convoListEl.innerHTML = '<div class="text-danger">Unable to load conversations</div>';
+                return;
+            }
+
+            const data = text ? JSON.parse(text) : [];
+            const items = Array.isArray(data)
+                ? data
+                : data.conversations || data.items || [];
+
+            conversations = items.map((item, index) => ({
+                id: String(item.conversationId || item.id || item.ConversationId),
+                title: item.title || `Conversation ${index + 1}`,
+                messages: []
+            })).filter(item => item.id && item.id !== 'undefined');
+
+            renderConversations();
+
+            if(conversations.length > 0)
+                await selectConversation(conversations[0].id);
+
+        }
+        catch(e){
+            console.error('Conversation list failed', e);
+            convoListEl.innerHTML = '<div class="text-danger">Unable to load conversations</div>';
+        }
+
+    }
+
+
     async function sendMessage(){
 
         const text =
@@ -745,22 +819,162 @@
 
         if(!activeId){
 
-            const newId =
-                await createConversation();
+            // Create conversation and send message in one step using proxy create-and-send endpoint
+            try{
 
+                const payload = {
+                    content: text
+                };
 
-            if(!newId){
+                const resp =
+                    await fetch(
+                        apiBase + '/conversations/create-and-send',
+                        {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json'
+                            },
+                            body: JSON.stringify(payload)
+                        }
+                    );
+
+                const textResp =
+                    await resp.text();
+
+                let data = null;
+
+                if(
+                    textResp &&
+                    textResp.trim().length > 0
+                ){
+                    try{
+                        data = JSON.parse(textResp);
+                    }
+                    catch(e){
+                        data = textResp;
+                    }
+                }
+
+                if(!resp.ok){
+
+                    alert(
+                        'CreateAndSend failed: ' +
+                        (textResp || (resp.status + ' ' + resp.statusText))
+                    );
+
+                    console.error(
+                        'CreateAndSend failed',
+                        resp.status,
+                        data
+                    );
+
+                    return;
+                }
+
+                // determine conversation object and id from response
+                const conv =
+                    data && data.conversation
+                        ? data.conversation
+                        : data && data.conversation_id
+                            ? { conversationId: data.conversation_id }
+                            : data;
+
+                let convId = null;
+
+                if(conv){
+                    convId =
+                        conv.conversationId ||
+                        conv.id ||
+                        conv.ConversationId ||
+                        conv.conversation_id ||
+                        (conv.data && conv.data.conversationId) ||
+                        (conv.conversationIdString && conv.conversationIdString);
+                }
+
+                if(!convId){
+
+                    console.error(
+                        'Could not determine conversation id from create response',
+                        conv
+                    );
+
+                    alert(
+                        'Could not determine conversation id from upstream response'
+                    );
+
+                    return;
+                }
+
+                const title =
+                    'Conversation ' +
+                    (conversations.length + 1);
+
+                const convoObj = {
+                    id: String(convId),
+                    title: title,
+                    messages: []
+                };
+
+                // append user message immediately
+                convoObj.messages.push({
+                    role: 'user',
+                    text: text
+                });
+
+                // append assistant reply if available
+                let assistantText = null;
+
+                const msgResp =
+                    data && data.messageResponse
+                        ? data.messageResponse
+                        : data && data.message
+                            ? data.message
+                            : null;
+
+                if(msgResp){
+                    if(typeof msgResp === 'string')
+                        assistantText = msgResp;
+                    else if(msgResp.message)
+                        assistantText = msgResp.message;
+                    else if(msgResp.response)
+                        assistantText = msgResp.response;
+                    else if(msgResp.text)
+                        assistantText = msgResp.text;
+                    else
+                        assistantText = getMessageText(msgResp);
+                }
+
+                convoObj.messages.push({
+                    role: 'assistant',
+                    text: assistantText || '(no reply)'
+                });
+
+                conversations.unshift(convoObj);
+
+                activeId = convoObj.id;
+
+                renderConversations();
+                renderActive();
+
+                inputEl.value = '';
+
+                return;
+
+            }
+            catch(e){
 
                 alert(
-                    'Unable to create a conversation. See console for upstream error.'
+                    'CreateAndSend failed: ' +
+                    e.message
                 );
+
+                console.error(e);
 
                 return;
 
             }
 
         }
-
 
         const convo =
             conversations.find(
@@ -857,26 +1071,6 @@
                     textResp
                 );
 
-
-                convo.messages.push({
-
-                    role:
-                        'assistant',
-
-                    text:
-                        'Error: ' +
-                        (
-                            textResp ||
-                            resp.status +
-                            ' ' +
-                            resp.statusText
-                        )
-
-                });
-
-
-                renderMessages();
-
                 return;
 
             }
@@ -946,8 +1140,13 @@
                 }
                 else{
 
-                    reply =
-                        JSON.stringify(j);
+                    const messageItems = [];
+
+                    addConversationMessages(messageItems, j);
+
+                    reply = messageItems.length
+                        ? messageItems[messageItems.length - 1].text
+                        : '';
 
                 }
 
@@ -975,19 +1174,15 @@
         }
         catch(e){
 
-            convo.messages.push({
+            alert(
+                'Send failed: ' +
+                e.message
+            );
 
-                role:
-                    'assistant',
-
-                text:
-                    'Error: ' +
-                    e.message
-
-            });
-
-
-            renderMessages();
+            console.error(
+                'Send error',
+                e
+            );
 
         }
 
@@ -1156,9 +1351,10 @@
     );
 
 
-    // Initial render
+    // Initial render and load saved conversations
 
     renderConversations();
+    loadConversations();
 
 })();
 

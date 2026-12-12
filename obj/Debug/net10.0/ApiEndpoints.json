@@ -21,6 +21,16 @@
   },
   {
     "ContainingType": "SampleAI.Controllers.AIChatProxyController",
+    "Method": "GetConversations",
+    "RelativePath": "ai/proxy/conversations",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "SampleAI.Controllers.AIChatProxyController",
     "Method": "GetConversation",
     "RelativePath": "ai/proxy/conversations/{id}",
     "HttpMethod": "GET",
@@ -46,6 +56,43 @@
       {
         "Name": "id",
         "Type": "System.String",
+        "IsRequired": true
+      },
+      {
+        "Name": "request",
+        "Type": "SampleAI.Controllers.AIChatProxyController\u002BSendMessageRequest",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "SampleAI.Controllers.AIChatProxyController",
+    "Method": "GetAllMessages",
+    "RelativePath": "ai/proxy/conversations/{id}/messages/all",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "id",
+        "Type": "System.String",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "SampleAI.Controllers.AIChatProxyController",
+    "Method": "CreateAndSend",
+    "RelativePath": "ai/proxy/conversations/create-and-send",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "body",
+        "Type": "System.Text.Json.JsonElement",
         "IsRequired": true
       }
     ],
